@@ -8,7 +8,7 @@ It's a foundational project intended to showcase real-time location tracking, li
 ### 1. Clone the Repository
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/AsGuizar/Rideshare-App
 cd rideshare-app
 ```
 
