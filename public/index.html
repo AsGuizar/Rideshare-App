@@ -1,0 +1,1152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RideShare - Fixed Map</title>
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css" />
+
+    <style>
+        /* Base Styles */
+        body { font-family: sans-serif; margin: 0; background: #f4f7f6; color: #333; }
+        header { background-color: #007bff; color: white; padding: 15px 20px; text-align: center; }
+        .container { max-width: 800px; margin: 0 auto; padding: 20px; }
+        
+        /* Map Styles */
+        #map { height: 400px; width: 100%; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); position: relative; margin-bottom: 20px; }
+        .map-placeholder {
+            position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+            background-color: #e0e0e0; color: #777;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 1.2em; border-radius: 8px; z-index: 1000;
+        }
+        .map-placeholder.hidden { display: none; }
+        
+        #mapStatus { 
+            position: absolute; top: 10px; left: 10px; 
+            background: rgba(255,255,255,0.9); padding: 5px 10px; 
+            border-radius: 4px; font-size: 0.9em; z-index: 1001;
+        }
+
+        /* Fixed Map Controls Style (Fix 5: Better positioning) */
+        .map-controls {
+            position: absolute;
+            bottom: 30px; /* Adjusted from 20px */
+            right: 20px; /* Adjusted from 10px */
+            display: flex;
+            flex-direction: column;
+            gap: 10px; /* Adjusted from 8px */
+            z-index: 1001;
+        }
+        
+        .map-btn {
+            background: white;
+            border: 2px solid rgba(0,0,0,0.2);
+            border-radius: 4px;
+            width: 40px;
+            height: 40px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            transition: all 0.2s;
+        }
+        
+        .map-btn:hover {
+            background: #f0f0f0;
+            transform: scale(1.05);
+        }
+        
+        .map-btn:active {
+            transform: scale(0.95);
+        }
+        
+        .map-btn.active {
+            background: #007bff;
+            color: white;
+            border-color: #0056b3;
+        }
+        
+        .map-btn-wide {
+            width: auto;
+            padding: 0 12px;
+            font-size: 14px;
+            font-weight: bold;
+        }
+
+        /* General UI Styles */
+        .toggle-switch { display: flex; justify-content: center; margin-bottom: 20px; gap: 10px; }
+        .toggle-switch button { 
+            padding: 10px 20px; border: none; background: #ddd; cursor: pointer; 
+            flex: 1; border-radius: 4px; transition: background 0.3s;
+        }
+        .toggle-switch button.active { background: #007bff; color: white; }
+        
+        .input-card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .input-group { margin-bottom: 15px; }
+        .input-group label { display: block; font-weight: bold; margin-bottom: 5px; color: #007bff; }
+        .input-group input { width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+        .input-group button { width: 100%; padding: 12px; background: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 1.1em; transition: background 0.3s; }
+        .input-group button:hover { background: #218838; }
+        .input-group button:disabled { background: #6c757d; cursor: not-allowed; }
+
+        .status-box { background: #ffc107; padding: 10px; border-radius: 4px; text-align: center; margin-top: 10px; font-weight: bold; }
+        .hidden { display: none !important; }
+        .online-status { margin-top: 10px; padding: 8px; border-radius: 4px; text-align: center; font-weight: bold; }
+        .online-status.online { background: #d4edda; color: #155724; }
+        .online-status.offline { background: #f8d7da; color: #721c24; }
+        
+        .ride-card { 
+            border: 1px solid #ccc; 
+            padding: 15px; 
+            margin-bottom: 10px; 
+            border-radius: 4px; 
+            background: #f9f9f9;
+        }
+        
+        .debug-info { 
+            background: #fff3cd; 
+            padding: 10px; 
+            border-radius: 4px; 
+            font-size: 0.85em; 
+            margin-top: 10px;
+            border-left: 4px solid #ffc107;
+        }
+    </style>
+</head>
+<body onload="init()">
+    <header>
+        <h1>🚕 Rideshare</h1>
+        <p>Using Leaflet/OSM with Enhanced Navigation</p>
+    </header>
+
+    <div class="container">
+        <div id="setupView" class="input-card">
+            <h2>Initial Setup</h2>
+            <p>Initializing Firebase and Location Services...</p>
+            <div id="setupStatus"></div>
+        </div>
+
+        <div id="appView" class="hidden">
+            <div id="map">
+                <div class="map-placeholder">
+                    Loading Map...
+                </div>
+                <div id="mapStatus">Initializing...</div>
+                <div class="map-controls">
+                    <button class="map-btn" onclick="centerOnUser()" title="Center on my location">
+                        <i class="fas fa-location-crosshairs"></i>
+                    </button>
+                    <button class="map-btn" id="followModeBtn" onclick="toggleFollowMode()" title="Follow my location">
+                        <i class="fas fa-street-view"></i>
+                    </button>
+                    <button class="map-btn" onclick="zoomIn()" title="Zoom in">
+                        <i class="fas fa-plus"></i>
+                    </button>
+                    <button class="map-btn" onclick="zoomOut()" title="Zoom out">
+                        <i class="fas fa-minus"></i>
+                    </button>
+                    <button class="map-btn map-btn-wide" id="fitRouteBtn" onclick="fitRoute()" title="Fit route in view" style="display: none;">
+                        <i class="fas fa-route"></i> Fit
+                    </button>
+                </div>
+            </div>
+
+            <div class="toggle-switch">
+                <button id="riderBtn" class="active" onclick="setMode('rider')">Rider Mode</button>
+                <button id="driverBtn" onclick="setMode('driver')">Driver Mode</button>
+            </div>
+
+            <div id="riderView">
+                <div class="input-card">
+                    <p>Current Location: <span id="riderLocation">Searching...</span></p>
+                    <p style="font-size: 0.9em; color: #007bff;"><i class="fas fa-hand-pointer"></i> Tip: Click on the map to set Pickup/Destination!</p>
+                    <div class="input-group">
+                        <label><i class="fas fa-circle-dot"></i> Pickup Address</label>
+                        <input type="text" id="pickupInput" placeholder="Enter pickup address or click map"> 
+                    </div>
+                    <div class="input-group">
+                        <label><i class="fas fa-location-dot"></i> Destination Address</label>
+                        <input type="text" id="destinationInput" placeholder="Where to?"> 
+                    </div>
+                    <div class="input-group">
+                        <button onclick="requestRide()" id="requestBtn">Request Ride</button>
+                    </div>
+                    <div class="input-group">
+                        <button onclick="cancelRide(true)" id="cancelBtn" class="hidden" style="background: #dc3545;">Cancel Ride</button>
+                    </div>
+                </div>
+                <div id="riderStatus" class="status-box hidden">Searching for driver...</div>
+            </div>
+
+            <div id="driverView" class="hidden">
+                <div class="input-card">
+                    <p>Current Location: <span id="driverLocation">Searching...</span></p>
+                    <div class="toggle-switch">
+                        <button onclick="setOnlineStatus(true)">Go Online</button>
+                        <button onclick="setOnlineStatus(false)">Go Offline</button>
+                    </div>
+                    <div id="driverOnlineStatus" class="online-status offline">
+                        Currently Offline
+                    </div>
+                    
+                    <div class="input-card hidden" id="activeDriverRideCard" style="background: #e6f7ff; margin-top: 20px;">
+                        <h3>Active Ride Details</h3>
+                        <p>Status: <span id="driverRideStatus"></span></p>
+                        <p>Rider Pickup: <span id="driverPickupAddress"></span></p>
+                        <p>Rider Dropoff: <span id="driverDestAddress"></span></p>
+                        
+                        <div class="input-group">
+                            <button onclick="progressRideStatus()" id="driverNavBtn" style="background: #ff7f50;">Start Navigation</button>
+                        </div>
+                        <div class="input-group">
+                            <button onclick="completeRide()" style="background: #dc3545;">Complete Trip</button>
+                        </div>
+                    </div>
+                    
+                    <h3>Available Rides</h3>
+                    <div id="availableRides">
+                        <p>Go online to see available rides.</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script> 
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+        
+    <script src="./firebase-config.js"></script>
+    <script>
+    // Global State
+    let db = null;
+    let map = null;
+    let routingControl = null;
+    let currentMarker = null;
+    let pickupMarker = null;
+    let destMarker = null;
+    let pickupCoords = null;
+    let destCoords = null;
+    let mode = 'rider';
+    let onlineStatus = false;
+    let activeRideId = null;
+    let currentLocation = null;
+    let locationWatcher = null;
+    let driverCarMarker = null;
+    let currentRideDetails = null;
+    let rideListener = null;
+    let availableRidesListener = null;
+    let driverLocationListener = null;
+    let isInitialized = false;
+    let followMode = false;
+    let hasActiveRoute = false;
+
+    // Custom Icon for the Driver's Car
+    const carIcon = L.icon({
+        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-blue.png',
+        shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+        iconSize: [25, 41],
+        iconAnchor: [12, 41],
+        popupAnchor: [1, -34]
+    });
+
+    // ==========================================================
+    // INITIALIZATION
+    // ==========================================================
+
+    async function init() {
+        console.log('Starting initialization...');
+        
+        try {
+            if (typeof firebase === 'undefined') {
+                throw new Error('Firebase SDK not loaded');
+            }
+
+            // FIX: Ensure firebaseConfig is loaded from the external file
+            if (typeof firebaseConfig === 'undefined') {
+                document.getElementById('setupStatus').innerHTML = 
+                    `<div class="debug-info" style="color: #dc3545;">
+                        ERROR: firebaseConfig not found! Did you create firebase-config.js 
+                        with your keys and include it before this script?
+                    </div>`;
+                return;
+            }
+            
+            firebase.initializeApp(firebaseConfig);
+            db = firebase.database();
+            console.log('✓ Firebase initialized');
+            
+            await firebase.auth().signInAnonymously();
+            console.log('✓ Anonymous auth complete');
+            
+            initMap();
+            console.log('✓ Map initialized');
+            
+            await startTracking();
+            console.log('✓ Location tracking started');
+            
+            hideSetup();
+            isInitialized = true;
+            updateMapDisplay();
+            
+        } catch (error) {
+            console.error('Initialization error:', error);
+            document.getElementById('setupStatus').innerHTML = 
+                `<div class="debug-info">Error: ${error.message}</div>`;
+        }
+    }
+
+    // --- FIX 1: Map Resize ---
+    function hideSetup() {
+        document.getElementById('setupView').classList.add('hidden');
+        document.getElementById('appView').classList.remove('hidden'); 
+        
+        // FIX 1: Tell Leaflet to re-measure its container once it's visible
+        setTimeout(() => {
+            if (map) map.invalidateSize();
+        }, 300); 
+    }
+    // --- FIX 1: End ---
+
+    function initMap() {
+        const defaultLocation = [19.4326, -99.1332]; // Default to Mexico City
+        
+        // FIX 2: Disable default zoom control
+        map = L.map('map', { zoomControl: false }).setView(defaultLocation, 14);
+        
+        // FIX 3: Switch to a stable OpenStreetMap tile layer
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            maxZoom: 19,
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(map);
+        
+        // FIX 4: Ensure map placeholder is hidden
+        document.querySelector('.map-placeholder').classList.add('hidden');
+        
+        currentMarker = L.marker(defaultLocation).addTo(map)
+            .bindPopup('Your Location');
+        
+        routingControl = L.Routing.control({
+            waypoints: [],
+            routeWhileDragging: false,
+            show: false,
+            addWaypoints: false,
+            draggableWaypoints: false,
+            fitSelectedRoutes: false,
+            lineOptions: {
+                styles: [{color: '#007bff', weight: 5}]
+            },
+            router: L.Routing.osrmv1({
+                serviceUrl: 'https://router.project-osrm.org/route/v1'
+            })
+        }).addTo(map);
+        
+        setupMapClick();
+        setupGeocodingListeners();
+    }
+
+    // ==========================================================
+    // GEOLOCATION
+    // ==========================================================
+
+    function startTracking() {
+        return new Promise((resolve) => {
+            if (!navigator.geolocation) {
+                console.error('Geolocation not supported');
+                currentLocation = { lat: 19.4326, lng: -99.1332 };
+                updateLocationDisplay();
+                resolve();
+                return;
+            }
+            
+            let resolved = false;
+            
+            locationWatcher = navigator.geolocation.watchPosition(
+                (position) => {
+                    currentLocation = {
+                        lat: position.coords.latitude,
+                        lng: position.coords.longitude
+                    };
+                    updateUserLocationInDB();
+                    updateLocationDisplay();
+                    
+                    if (!resolved) {
+                        resolved = true;
+                        resolve();
+                    }
+                },
+                (error) => {
+                    console.error('Geolocation error:', error);
+                    currentLocation = { lat: 19.4326, lng: -99.1332 };
+                    updateLocationDisplay();
+                    
+                    if (!resolved) {
+                        resolved = true;
+                        resolve();
+                    }
+                },
+                {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 0
+                }
+            );
+        });
+    }
+
+    function updateLocationDisplay() {
+        if (!currentLocation || !map) return;
+        
+        const text = `📍 ${currentLocation.lat.toFixed(5)}, ${currentLocation.lng.toFixed(5)}`;
+        const userLatLng = [currentLocation.lat, currentLocation.lng];
+
+        if (currentMarker) {
+            currentMarker.setLatLng(userLatLng);
+            
+            // Only auto-center if FOLLOW MODE is on.
+            if (followMode) {
+                map.setView(userLatLng, map.getZoom() < 16 ? 16 : map.getZoom()); 
+            }
+        }
+
+        if (mode === 'rider') {
+            document.getElementById('riderLocation').innerHTML = text;
+        } else {
+            document.getElementById('driverLocation').innerHTML = text;
+        }
+    }
+
+    function updateUserLocationInDB() {
+        if (!db || !currentLocation || mode !== 'driver' || !firebase.auth().currentUser) return;
+        
+        const driverId = firebase.auth().currentUser.uid;
+        if (onlineStatus) {
+            db.ref('drivers/' + driverId + '/location').set(currentLocation);
+        }
+    }
+
+    // ==========================================================
+    // GEOCODING & ROUTING
+    // ==========================================================
+
+    async function geocodeAddress(address) {
+        if (!address) return null;
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`;
+        
+        try {
+            const response = await fetch(url);
+            const data = await response.json();
+            
+            if (data && data.length > 0) {
+                return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+            }
+            return null;
+        } catch (error) {
+            console.error('Geocoding error:', error);
+            return null;
+        }
+    }
+
+    async function reverseGeocode(lat, lng) {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18`;
+        try {
+            const response = await fetch(url);
+            const data = await response.json();
+            return data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        } catch (error) {
+            console.error('Reverse geocoding error:', error);
+            return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+        }
+    }
+
+    function drawRoute(waypoint1, waypoint2) {
+        if (!waypoint1 || !waypoint2 || !routingControl) return;
+
+        const waypoints = [
+            L.latLng(waypoint1.lat, waypoint1.lng),
+            L.latLng(waypoint2.lat, waypoint2.lng)
+        ];
+
+        routingControl.setWaypoints(waypoints);
+        
+        if (pickupMarker) map.removeLayer(pickupMarker);
+        if (destMarker) map.removeLayer(destMarker);
+        
+        const greenIcon = L.icon({
+            iconUrl: 'https://cdn.rawgit.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+            iconSize: [25, 41],
+            iconAnchor: [12, 41]
+        });
+        
+        const redIcon = L.icon({
+            iconUrl: 'https://cdn.rawgit.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
+            shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/0.7.7/images/marker-shadow.png',
+            iconSize: [25, 41],
+            iconAnchor: [12, 41]
+        });
+        
+        pickupMarker = L.marker([waypoint1.lat, waypoint1.lng], {icon: greenIcon})
+            .addTo(map).bindPopup('Pickup Location');
+        destMarker = L.marker([waypoint2.lat, waypoint2.lng], {icon: redIcon})
+            .addTo(map).bindPopup('Destination');
+        
+        hasActiveRoute = true;
+        updateFitRouteButton();
+    }
+
+    function clearRoute() {
+        if (routingControl) {
+            routingControl.setWaypoints([]);
+        }
+        if (pickupMarker) {
+            map.removeLayer(pickupMarker);
+            pickupMarker = null;
+        }
+        if (destMarker) {
+            map.removeLayer(destMarker);
+            destMarker = null;
+        }
+        hasActiveRoute = false;
+        updateFitRouteButton();
+    }
+
+    function setupGeocodingListeners() {
+        const pickupInput = document.getElementById('pickupInput');
+        const destinationInput = document.getElementById('destinationInput');
+        
+        pickupInput.addEventListener('blur', async () => {
+            const address = pickupInput.value.trim();
+            if (address.length < 5) {
+                pickupCoords = null;
+                return;
+            }
+            const coords = await geocodeAddress(address);
+            if (coords) {
+                pickupCoords = coords;
+                if (pickupCoords && destCoords) {
+                    drawRoute(pickupCoords, destCoords);
+                }
+            }
+        });
+        
+        destinationInput.addEventListener('blur', async () => {
+            const address = destinationInput.value.trim();
+            if (address.length < 5) {
+                destCoords = null;
+                return;
+            }
+            const coords = await geocodeAddress(address);
+            if (coords) {
+                destCoords = coords;
+                if (pickupCoords && destCoords) {
+                    drawRoute(pickupCoords, destCoords);
+                }
+            }
+        });
+    }
+
+    function setupMapClick() {
+        map.on('click', async (e) => {
+            if (mode === 'rider' && !activeRideId) {
+                const latlng = e.latlng;
+                const address = await reverseGeocode(latlng.lat, latlng.lng);
+                
+                if (!pickupCoords) {
+                    document.getElementById('pickupInput').value = address;
+                    pickupCoords = { lat: latlng.lat, lng: latlng.lng };
+                } else if (!destCoords) {
+                    document.getElementById('destinationInput').value = address;
+                    destCoords = { lat: latlng.lat, lng: latlng.lng };
+                } else {
+                    pickupCoords = { lat: latlng.lat, lng: latlng.lng };
+                    destCoords = null;
+                    document.getElementById('pickupInput').value = address;
+                    document.getElementById('destinationInput').value = '';
+                    clearRoute();
+                }
+
+                if (pickupCoords && destCoords) {
+                    drawRoute(pickupCoords, destCoords);
+                }
+            }
+        });
+    }
+
+    // ==========================================================
+    // MAP NAVIGATION CONTROLS
+    // ==========================================================
+
+    function centerOnUser() {
+        if (!currentLocation || !map) return;
+        const fixedZoomLevel = 16; 
+        
+        map.setView([currentLocation.lat, currentLocation.lng], fixedZoomLevel, {
+            animate: true,
+            duration: 0.5
+        });
+    }
+
+    function toggleFollowMode() {
+        followMode = !followMode;
+        const btn = document.getElementById('followModeBtn');
+        
+        if (followMode) {
+            btn.classList.add('active');
+            centerOnUser();
+        } else {
+            btn.classList.remove('active');
+        }
+    }
+
+    function zoomIn() {
+        if (!map) return;
+        map.zoomIn();
+    }
+
+    function zoomOut() {
+        if (!map) return;
+        map.zoomOut();
+    }
+
+    function fitRoute() {
+        if (!hasActiveRoute || !map) return;
+        
+        const bounds = L.latLngBounds([]);
+        
+        if (pickupMarker) bounds.extend(pickupMarker.getLatLng());
+        if (destMarker) bounds.extend(destMarker.getLatLng());
+        if (currentMarker) bounds.extend(currentMarker.getLatLng());
+        if (driverCarMarker) bounds.extend(driverCarMarker.getLatLng());
+        
+        if (bounds.isValid()) {
+            map.fitBounds(bounds, {
+                padding: [50, 50],
+                animate: true,
+                duration: 0.5
+            });
+        }
+    }
+
+    function updateFitRouteButton() {
+        const fitBtn = document.getElementById('fitRouteBtn');
+        if (hasActiveRoute) {
+            fitBtn.style.display = 'flex';
+        } else {
+            fitBtn.style.display = 'none';
+        }
+    }
+
+    // ==========================================================
+    // UI UPDATES
+    // ==========================================================
+
+    function updateMapDisplay() {
+        if (!isInitialized) return;
+        
+        const statusEl = document.getElementById('mapStatus');
+        
+        if (mode === 'rider') {
+            if (activeRideId && currentRideDetails) {
+                let statusText = 'Unknown';
+                switch(currentRideDetails.status) {
+                    case 'searching': statusText = 'Searching for Driver'; break;
+                    case 'accepted': statusText = 'Driver En Route to Pickup'; break;
+                    case 'in_progress': statusText = 'Trip In Progress'; break;
+                }
+                statusEl.innerHTML = `<i class="fas fa-car-side"></i> ${statusText}`;
+            } else {
+                statusEl.innerHTML = '<i class="fas fa-map-marker-alt"></i> No Active Ride';
+            }
+        } else {
+            if (activeRideId && currentRideDetails) {
+                statusEl.innerHTML = `<i class="fas fa-handshake"></i> Active Ride`;
+            } else {
+                statusEl.innerHTML = onlineStatus 
+                    ? `<i class="fas fa-power-off"></i> Online - Awaiting Requests` 
+                    : `<i class="fas fa-moon"></i> Offline`;
+            }
+        }
+    }
+
+    // ==========================================================
+    // MODE SWITCHING
+    // ==========================================================
+
+    function cleanupListeners() {
+        if (driverLocationListener) {
+            db.ref('drivers/' + activeRideId + '/location').off('value', driverLocationListener);
+            driverLocationListener = null;
+        }
+        if (availableRidesListener) {
+            db.ref('rides').off('child_added', availableRidesListener);
+            document.getElementById('availableRides').innerHTML = '<p>Go online to see available rides.</p>';
+            availableRidesListener = null;
+        }
+        if (rideListener) {
+            db.ref('rides/' + activeRideId).off('value', rideListener);
+            rideListener = null;
+        }
+        if (driverCarMarker) {
+             map.removeLayer(driverCarMarker);
+             driverCarMarker = null;
+        }
+    }
+
+    function setMode(newMode) {
+        cleanupListeners();
+        
+        mode = newMode;
+        document.getElementById('riderView').classList.toggle('hidden', mode !== 'rider');
+        document.getElementById('driverView').classList.toggle('hidden', mode !== 'driver');
+        
+        document.getElementById('riderBtn').classList.toggle('active', mode === 'rider');
+        document.getElementById('driverBtn').classList.toggle('active', mode === 'driver');
+        
+        clearRoute();
+        
+        // Reset state
+        activeRideId = null;
+        currentRideDetails = null;
+        pickupCoords = null;
+        destCoords = null;
+        document.getElementById('pickupInput').value = '';
+        document.getElementById('destinationInput').value = '';
+        document.getElementById('riderStatus').classList.add('hidden');
+        document.getElementById('requestBtn').classList.remove('hidden');
+        document.getElementById('cancelBtn').classList.add('hidden');
+        
+        // Start driver-specific listeners if in driver mode
+        if (mode === 'driver') {
+            listenForDriverActiveRide();
+            // If already online, start listening for new rides
+            if (onlineStatus) {
+                updateDriverList(); 
+            }
+        }
+        
+        updateMapDisplay();
+    }
+
+    function setOnlineStatus(isOnline) {
+        onlineStatus = isOnline;
+        const statusEl = document.getElementById('driverOnlineStatus');
+        const driverId = firebase.auth().currentUser.uid;
+        
+        statusEl.textContent = isOnline ? 'Currently Online' : 'Currently Offline';
+        statusEl.className = isOnline ? 'online-status online' : 'online-status offline';
+        
+        updateMapDisplay();
+        
+        if (db) {
+            db.ref('drivers/' + driverId).update({
+                online: isOnline,
+                location: currentLocation || { lat: 0, lng: 0 }
+            });
+            
+            if (!isOnline) {
+                db.ref('drivers/' + driverId).child('online').remove();
+                if (availableRidesListener) {
+                    availableRidesListener.off();
+                    availableRidesListener = null;
+                }
+                document.getElementById('availableRides').innerHTML = '<p>Go online to see available rides.</p>';
+            }
+        }
+        
+        if (isOnline && !activeRideId) {
+            updateDriverList();
+        }
+    }
+
+    // ==========================================================
+    // RIDER LOGIC
+    // ==========================================================
+
+    async function requestRide() {
+        const pickup = document.getElementById('pickupInput').value.trim();
+        const dest = document.getElementById('destinationInput').value.trim();
+        
+        if (!pickup || !dest) {
+            alert('Please enter both pickup and destination addresses.');
+            return;
+        }
+        
+        if (!pickupCoords || !destCoords) {
+            alert('Please wait for addresses to be validated, or click on the map to set locations.');
+            return;
+        }
+
+        const riderId = firebase.auth().currentUser.uid;
+        
+        const newRideRef = db.ref('rides').push();
+        activeRideId = newRideRef.key;
+        
+        const rideData = {
+            riderId: riderId,
+            status: 'searching',
+            pickup: { 
+                lat: pickupCoords.lat, 
+                lng: pickupCoords.lng,
+                address: pickup
+            },
+            destination: { 
+                lat: destCoords.lat, 
+                lng: destCoords.lng,
+                address: dest
+            },
+            timestamp: firebase.database.ServerValue.TIMESTAMP
+        };
+
+        await newRideRef.set(rideData);
+
+        document.getElementById('requestBtn').classList.add('hidden');
+        document.getElementById('cancelBtn').classList.remove('hidden');
+        document.getElementById('riderStatus').textContent = 'Searching for driver...';
+        document.getElementById('riderStatus').classList.remove('hidden');
+        
+        listenForRideUpdates(activeRideId);
+        updateMapDisplay();
+    }
+
+    function cancelRide(riderInitiated = false) {
+        if (!activeRideId) return;
+
+        if (riderInitiated) {
+            if (!confirm("Are you sure you want to cancel the ride?")) {
+                return;
+            }
+        }
+        
+        db.ref('rides/' + activeRideId).remove().then(() => {
+            console.log("Ride cancelled/completed and removed from database.");
+            resetRiderState();
+        }).catch(error => {
+            console.error("Error cancelling ride:", error);
+            alert("Error cancelling ride. Please try again.");
+        });
+    }
+
+    function resetRiderState() {
+        cleanupListeners();
+
+        activeRideId = null;
+        currentRideDetails = null;
+        clearRoute();
+        
+        document.getElementById('pickupInput').value = '';
+        document.getElementById('destinationInput').value = '';
+        pickupCoords = null;
+        destCoords = null;
+        
+        document.getElementById('riderStatus').classList.add('hidden');
+        document.getElementById('requestBtn').classList.remove('hidden');
+        document.getElementById('cancelBtn').classList.add('hidden');
+        
+        updateMapDisplay();
+    }
+
+    function listenForRideUpdates(rideId) {
+        if (rideListener) rideListener.off(); 
+
+        rideListener = db.ref('rides/' + rideId).on('value', (snapshot) => {
+            const ride = snapshot.val();
+            if (!ride) {
+                // Ride was completed or cancelled by driver
+                alert('Your ride has been completed or cancelled by the driver.');
+                resetRiderState();
+                return;
+            }
+
+            currentRideDetails = ride;
+            let statusText = '';
+            
+            document.getElementById('riderStatus').classList.remove('hidden');
+
+            switch(ride.status) {
+                case 'searching':
+                    statusText = 'Searching for driver...';
+                    clearRoute();
+                    break;
+                case 'accepted':
+                    statusText = `Driver accepted! En route to pickup. Driver ID: ${ride.driverId}`;
+                    listenForDriverLocation(ride.driverId, ride.pickup);
+                    drawRoute(ride.pickup, ride.destination); 
+                    break;
+                case 'in_progress':
+                    statusText = 'You are on your way!';
+                    listenForDriverLocation(ride.driverId, ride.destination);
+                    // Route is already drawn, just ensure map focuses
+                    fitRoute(); 
+                    break;
+                case 'completed':
+                    alert('Ride completed successfully!');
+                    resetRiderState();
+                    return;
+            }
+            
+            document.getElementById('riderStatus').textContent = statusText;
+            updateMapDisplay();
+        });
+    }
+
+    function listenForDriverLocation(driverId, targetLocation) {
+        if (driverLocationListener) driverLocationListener.off();
+
+        driverLocationListener = db.ref('drivers/' + driverId + '/location').on('value', (snapshot) => {
+            const location = snapshot.val();
+            if (!location) return;
+
+            const driverLatLng = [location.lat, location.lng];
+
+            if (driverCarMarker) {
+                driverCarMarker.setLatLng(driverLatLng);
+            } else {
+                driverCarMarker = L.marker(driverLatLng, {icon: carIcon}).addTo(map)
+                    .bindPopup('Your Driver');
+            }
+            
+            // Re-route the driver to the target (pickup or destination)
+            const waypoints = [
+                L.latLng(location.lat, location.lng),
+                L.latLng(targetLocation.lat, targetLocation.lng)
+            ];
+            
+            routingControl.setWaypoints(waypoints);
+            fitRoute();
+        });
+    }
+
+
+    // ==========================================================
+    // DRIVER LOGIC
+    // ==========================================================
+
+    function updateDriverList() {
+        if (!onlineStatus) return;
+
+        // Clear previous listener
+        if (availableRidesListener) availableRidesListener.off();
+        
+        const availableRidesEl = document.getElementById('availableRides');
+        availableRidesEl.innerHTML = '';
+        
+        let initialLoadDone = false;
+        let rideCards = {}; // Store ride cards to manage updates/removals
+        
+        availableRidesListener = db.ref('rides').orderByChild('status').equalTo('searching').on('child_added', (snapshot) => {
+            const rideId = snapshot.key;
+            const ride = snapshot.val();
+            
+            if (activeRideId) return; // Driver is busy
+
+            // Create the UI card for the new ride
+            const card = document.createElement('div');
+            card.className = 'ride-card';
+            card.id = `ride-card-${rideId}`;
+            card.innerHTML = `
+                <p><strong>Pickup:</strong> ${ride.pickup.address}</p>
+                <p><strong>Dropoff:</strong> ${ride.destination.address}</p>
+                <button onclick="acceptRide('${rideId}')" style="background: #007bff; color: white; padding: 8px; border: none; border-radius: 4px; cursor: pointer;">
+                    Accept Ride
+                </button>
+            `;
+            
+            rideCards[rideId] = card;
+
+            // Only append the card if a ride isn't active
+            if (!activeRideId) {
+                availableRidesEl.appendChild(card);
+            }
+
+            // Remove ride card when status changes (e.g., another driver accepts it)
+            db.ref('rides/' + rideId).on('value', (snap) => {
+                const updatedRide = snap.val();
+                if (!updatedRide || updatedRide.status !== 'searching') {
+                    if (rideCards[rideId] && rideCards[rideId].parentNode) {
+                        rideCards[rideId].parentNode.removeChild(rideCards[rideId]);
+                        delete rideCards[rideId];
+                    }
+                }
+            });
+        });
+
+        // Handle child_removed
+        db.ref('rides').on('child_removed', (snapshot) => {
+            const rideId = snapshot.key;
+            if (rideCards[rideId] && rideCards[rideId].parentNode) {
+                rideCards[rideId].parentNode.removeChild(rideCards[rideId]);
+                delete rideCards[rideId];
+            }
+        });
+
+    }
+
+    function acceptRide(rideId) {
+        if (!onlineStatus) {
+            alert("You must be online to accept a ride.");
+            return;
+        }
+        if (activeRideId) {
+            alert("You are already on an active ride.");
+            return;
+        }
+
+        const driverId = firebase.auth().currentUser.uid;
+        
+        // Attempt a transaction to ensure only one driver accepts
+        db.ref('rides/' + rideId).transaction((ride) => {
+            if (ride && ride.status === 'searching') {
+                ride.status = 'accepted';
+                ride.driverId = driverId;
+                return ride;
+            }
+            // Returning undefined aborts the transaction
+            return undefined; 
+        }, (error, committed, snapshot) => {
+            if (error) {
+                console.error("Transaction failed:", error);
+            } else if (!committed) {
+                alert("This ride was just accepted by another driver.");
+            } else {
+                // Success! The local listener will update the state
+                activeRideId = rideId;
+                // Stop listening for other available rides
+                if (availableRidesListener) {
+                    availableRidesListener.off();
+                    availableRidesListener = null;
+                }
+                document.getElementById('availableRides').innerHTML = '<p>No other rides while you are busy.</p>';
+                // Set the active ride on the driver's own node
+                db.ref('drivers/' + driverId).update({ activeRideId: rideId });
+            }
+        });
+    }
+
+    function listenForDriverActiveRide() {
+        const driverId = firebase.auth().currentUser.uid;
+        db.ref('drivers/' + driverId + '/activeRideId').on('value', (snapshot) => {
+            const rideId = snapshot.val();
+            
+            if (rideId && rideId !== activeRideId) {
+                activeRideId = rideId;
+                listenForDriverRideUpdates(rideId);
+                // Hide available rides to focus on the active one
+                document.getElementById('availableRides').innerHTML = '<p>Active ride in progress.</p>';
+            } else if (!rideId) {
+                // If ride is completed/cancelled, reset driver state
+                resetDriverState();
+            }
+        });
+    }
+
+    function listenForDriverRideUpdates(rideId) {
+        if (rideListener) rideListener.off();
+
+        rideListener = db.ref('rides/' + rideId).on('value', (snapshot) => {
+            const ride = snapshot.val();
+            
+            if (!ride || ride.status === 'completed') {
+                resetDriverState();
+                alert("Ride was completed or cancelled by the rider.");
+                return;
+            }
+
+            currentRideDetails = ride;
+            
+            document.getElementById('activeDriverRideCard').classList.remove('hidden');
+            document.getElementById('driverPickupAddress').textContent = ride.pickup.address;
+            document.getElementById('driverDestAddress').textContent = ride.destination.address;
+            
+            let navBtn = document.getElementById('driverNavBtn');
+            let targetCoords = null;
+
+            switch(ride.status) {
+                case 'accepted':
+                    document.getElementById('driverRideStatus').textContent = 'Accepted: En route to Pickup';
+                    navBtn.textContent = 'Arrive at Pickup';
+                    navBtn.onclick = () => progressRideStatus();
+                    targetCoords = ride.pickup;
+                    break;
+                case 'in_progress':
+                    document.getElementById('driverRideStatus').textContent = 'In Progress: En route to Destination';
+                    navBtn.textContent = 'Dropoff Complete';
+                    navBtn.onclick = () => progressRideStatus(); // Call completeRide() next
+                    targetCoords = ride.destination;
+                    break;
+            }
+            
+            // Draw route from driver's location to the next target
+            if (currentLocation && targetCoords) {
+                drawRoute(currentLocation, targetCoords);
+            }
+
+            updateMapDisplay();
+        });
+    }
+    
+    function progressRideStatus() {
+        if (!activeRideId || !currentRideDetails) return;
+        
+        let newStatus = '';
+        if (currentRideDetails.status === 'accepted') {
+            newStatus = 'in_progress';
+        } else if (currentRideDetails.status === 'in_progress') {
+            completeRide();
+            return;
+        }
+        
+        if (newStatus) {
+            db.ref('rides/' + activeRideId).update({
+                status: newStatus
+            });
+            console.log(`Ride status updated to: ${newStatus}`);
+        }
+    }
+
+    function completeRide() {
+        if (!activeRideId) return;
+
+        const driverId = firebase.auth().currentUser.uid;
+        
+        // 1. Update ride status to completed
+        db.ref('rides/' + activeRideId).update({
+            status: 'completed'
+        });
+        
+        // 2. Remove the activeRideId from the driver's node
+        db.ref('drivers/' + driverId + '/activeRideId').remove();
+        
+        alert("Trip finished! You are now available for new requests.");
+        resetDriverState();
+    }
+    
+    function resetDriverState() {
+        cleanupListeners();
+        
+        activeRideId = null;
+        currentRideDetails = null;
+        clearRoute();
+        
+        document.getElementById('activeDriverRideCard').classList.add('hidden');
+        
+        // If driver is still online, restart listening for new rides
+        if (onlineStatus) {
+            updateDriverList(); 
+        } else {
+             document.getElementById('availableRides').innerHTML = '<p>Go online to see available rides.</p>';
+        }
+
+        updateMapDisplay();
+    }
+    </script>
+</body>
+</html>
